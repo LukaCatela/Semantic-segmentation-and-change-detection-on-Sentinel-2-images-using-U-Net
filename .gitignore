@@ -1,0 +1,14 @@
+# datasets
+data/
+datasets/
+*.tif
+*.jp2
+
+# outputs
+outputs/
+results/
+
+# env
+.venv/
+__pycache__/
+*.pyc
