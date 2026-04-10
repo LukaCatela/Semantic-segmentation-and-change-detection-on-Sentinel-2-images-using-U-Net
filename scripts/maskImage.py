@@ -8,9 +8,16 @@ from pathlib import Path
 
 
 #---config---
-SAFE_FOLDER = 'S2B_MSIL2A_20200729T100029_N0500_R122_T33TVK_20230504T010327.SAFE'
-AOI_SHAPEFILE = 'aoi_juznaIstra.shp'
-OUTPUT_DIR = 'processed/'
+BASE_DIR = Path(__file__).parent.parent
+print(BASE_DIR)
+
+#prvi datum 04.05.2023
+#SAFE_FOLDER = BASE_DIR / 'data' / 'raw' / 'S2B_MSIL2A_20200729T100029_N0500_R122_T33TVK_20230504T010327.SAFE'
+
+#drugi datum 30.07.2025
+SAFE_FOLDER = BASE_DIR / 'data' / 'raw' / 'S2A_MSIL2A_20250730T100051_N0511_R122_T33TVK_20250730T153414.SAFE'
+AOI_SHAPEFILE = BASE_DIR / 'data' / 'raw' / 'shapefile' /'aoi_juznaIstra.shp'
+OUTPUT_DIR = BASE_DIR / 'data' / 'processed'
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 BANDS = {
@@ -87,7 +94,7 @@ with rasterio.open(b04_path) as ref:
     ref_bounds = ref.bounds
     aoi_reproj = aoi.to_crs(ref.crs)
     b04_cropped, _ = mask(ref, aoi_reproj.geometry, crop=True)
-    ref_shape = (b04_cropped.shape[1], b04_cropped[2])
+    ref_shape = (b04_cropped.shape[1], b04_cropped.shape[2])
 
 print(f"Referentni oblik (H x W): {ref_shape[0]} x {ref_shape[1]}")
 
@@ -129,3 +136,51 @@ for band_name, res_folder in BANDS.items():
 
         if band_name == 'B04':
             band_meta = meta
+
+# ─── Maska za oblake  ─────────────────────────────────────
+# Mala provjera za oblake i pokrivenost podrucja
+
+scl = band_arrays.pop('SCL')
+
+bad_classes = [0, 1, 2, 3, 8, 9, 10]
+cloud_mask = np.isin(scl, bad_classes)
+
+cloud_pct = cloud_mask.sum() / cloud_mask.size * 100
+print(f"\nOblaci/losi pixeli: {cloud_pct:.1f}%")
+
+if cloud_pct > 30:
+    print("OPREZ:Vise od 30% je prekriveno oblacima — uzmi drugi datum!")
+
+
+for band_name in band_arrays:
+    band_arrays[band_name][cloud_mask] = np.nan
+
+# ─── Reflektivnost ─────────────────────────────
+
+print("\nReflektiranje svijetlosti pixela...")
+for band_name in band_arrays:
+    band_arrays[band_name] = np.clip(
+        band_arrays[band_name] / 10000.0,
+        0.0, 1.0
+    )
+
+# ─── Stackaj i spremi ───────────────────────────────────────
+
+band_order = ['B02', 'B03', 'B04', 'B08', 'B11', 'B12']
+stacked = np.stack([band_arrays[b] for b in band_order], axis=0)
+
+print(f"\nFinalni stackani oblik: {stacked.shape}")  # (6, H, W)
+
+# Update metadata for output
+band_meta.update({
+    'driver':'GTiff',
+    'count': 6,
+    'dtype': 'float32',
+    'nodata': np.nan
+})
+
+output_path = os.path.join(OUTPUT_DIR, '30072025_processed.tif')
+with rasterio.open(output_path, 'w', **band_meta) as dst:
+    dst.write(stacked)
+
+print(f"\nSaved: {output_path}")
