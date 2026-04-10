@@ -76,3 +76,56 @@ def load_and_crop_band(band_path, aoi_geometry, target_shape=None):
                 )
 
     return out_image[0], out_meta  # return 2D array
+
+
+# ucitavanje AOI shp
+aoi = gpd.read_file(AOI_SHAPEFILE)
+print(f"AOI ucitan: {AOI_SHAPEFILE}")
+
+b04_path = find_band_path(SAFE_FOLDER, 'B04', 'R10m')
+with rasterio.open(b04_path) as ref:
+    ref_bounds = ref.bounds
+    aoi_reproj = aoi.to_crs(ref.crs)
+    b04_cropped, _ = mask(ref, aoi_reproj.geometry, crop=True)
+    ref_shape = (b04_cropped.shape[1], b04_cropped[2])
+
+print(f"Referentni oblik (H x W): {ref_shape[0]} x {ref_shape[1]}")
+
+# loop kroz BAND-ove
+band_arrays = {}
+band_meta = None
+
+for band_name, res_folder in BANDS.items():
+
+    band_path = find_band_path(SAFE_FOLDER, band_name, res_folder)
+
+    with rasterio.open(band_path) as src:
+        aoi_reproj = aoi.to_crs(src.crs)
+        cropped, transform = mask(src, aoi_reproj.geometry, crop=True, nodata=0)
+
+        meta = src.meta.copy()
+        meta.update({
+            'transform': transform,
+            'width': cropped.shape[2],
+            'height': cropped.shape[1],
+        })
+
+        data = cropped[0].astype('float32')
+
+        #resample 2m band -> 10m band
+        if res_folder == 'R20m' and data.shape != ref_shape:
+            from skimage.transform import resize
+            data = resize(
+                data,
+                ref_shape,
+                order=1,
+                preserve_range=True,
+                anti_aliasing=True
+            ).astype('float32')
+            print(f"{band_name}: {data.shape} → {ref_shape}")
+
+        band_arrays[band_name] = data
+        print(f"  Shape: {data.shape}, Min: {data.min():.0f}, Max: {data.max():.0f}")
+
+        if band_name == 'B04':
+            band_meta = meta
